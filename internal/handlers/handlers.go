@@ -1,0 +1,509 @@
+package handlers
+
+import (
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"agendamento/internal/config"
+	"agendamento/internal/db"
+
+	"github.com/google/uuid"
+	"github.com/skip2/go-qrcode"
+)
+
+type Server struct {
+	cfg  config.Config
+	db   *db.DB
+	tmpl *template.Template
+	mux  *http.ServeMux
+}
+
+func New(cfg config.Config, database *db.DB) (*Server, error) {
+	tmpl, err := template.ParseGlob(filepath.Join(cfg.TemplatesDir, "*.html"))
+	if err != nil {
+		return nil, fmt.Errorf("templates (%s): %w", cfg.TemplatesDir, err)
+	}
+	s := &Server{cfg: cfg, db: database, tmpl: tmpl, mux: http.NewServeMux()}
+	s.routes()
+	return s, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("/", s.handleHome)
+	s.mux.HandleFunc("/qrcode", s.handleQRPage)
+	s.mux.HandleFunc("/qrcode.png", s.handleQRImage)
+	s.mux.HandleFunc("/formulario", s.handleFormulario)
+	s.mux.HandleFunc("/registrar", s.handleRegistrar)
+	s.mux.HandleFunc("/api/monitor", s.handleMonitor)
+	s.mux.HandleFunc("/funcionarias", s.handleStaff)
+	s.mux.HandleFunc("/funcionarias/medicos", s.handleStaffMedicos)
+	s.mux.HandleFunc("/funcionarias/sair", s.handleStaffLogout)
+	s.mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(s.cfg.UploadsDir))))
+	s.mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(s.cfg.StaticDir))))
+}
+
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	_ = s.tmpl.ExecuteTemplate(w, "home.html", map[string]any{
+		"FormURL": s.formURL(r),
+		"Hoje":    time.Now().Format("02/01/2006"),
+	})
+}
+
+func (s *Server) handleQRPage(w http.ResponseWriter, r *http.Request) {
+	_ = s.tmpl.ExecuteTemplate(w, "qrcode.html", map[string]any{
+		"FormURL": s.formURL(r),
+	})
+}
+
+func (s *Server) handleFormulario(w http.ResponseWriter, r *http.Request) {
+	deviceID := s.deviceID(r)
+	if deviceID != "" {
+		exists, err := s.db.ExistePorDeviceHoje(deviceID)
+		if err == nil && exists {
+			_ = s.tmpl.ExecuteTemplate(w, "ja_registrado.html", nil)
+			return
+		}
+	}
+	s.renderForm(w, nil)
+}
+
+func (s *Server) renderForm(w http.ResponseWriter, data map[string]any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	medicos, err := s.db.ListarMedicosAtivos()
+	if err != nil {
+		http.Error(w, "Erro ao carregar médicos", http.StatusInternalServerError)
+		return
+	}
+	data["Medicos"] = medicos
+	_ = s.tmpl.ExecuteTemplate(w, "formulario.html", data)
+}
+
+func (s *Server) handleRegistrar(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Redirect(w, r, "/formulario", http.StatusSeeOther)
+		return
+	}
+
+	deviceID := s.deviceID(r)
+	if deviceID == "" {
+		deviceID = uuid.NewString()
+	}
+
+	exists, err := s.db.ExistePorDeviceHoje(deviceID)
+	if err != nil {
+		http.Error(w, "Erro interno", http.StatusInternalServerError)
+		return
+	}
+	if exists {
+		s.setDeviceCookie(w, deviceID)
+		_ = s.tmpl.ExecuteTemplate(w, "ja_registrado.html", nil)
+		return
+	}
+
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		http.Error(w, "Formulário inválido", http.StatusBadRequest)
+		return
+	}
+
+	nome := strings.TrimSpace(r.FormValue("nome"))
+	telefone := strings.TrimSpace(r.FormValue("telefone"))
+	cep := strings.TrimSpace(r.FormValue("cep"))
+	medico := strings.TrimSpace(r.FormValue("medico"))
+
+	base := map[string]any{
+		"Nome":     nome,
+		"Telefone": telefone,
+		"CEP":      cep,
+		"Medico":   medico,
+	}
+
+	if nome == "" || telefone == "" || cep == "" || medico == "" {
+		base["Erro"] = "Preencha nome, telefone, CEP e médico."
+		s.renderForm(w, base)
+		return
+	}
+
+	okMed, err := s.db.MedicoAtivoExiste(medico)
+	if err != nil || !okMed {
+		base["Erro"] = "Selecione um médico válido da lista."
+		s.renderForm(w, base)
+		return
+	}
+
+	digitsPhone := onlyDigits(telefone)
+	if len(digitsPhone) < 10 || len(digitsPhone) > 11 {
+		base["Erro"] = "Telefone inválido. Use DDD + número."
+		s.renderForm(w, base)
+		return
+	}
+
+	digitsCEP := onlyDigits(cep)
+	if len(digitsCEP) != 8 {
+		base["Erro"] = "CEP inválido. Informe 8 dígitos."
+		s.renderForm(w, base)
+		return
+	}
+
+	file, header, err := r.FormFile("foto")
+	if err != nil {
+		base["Erro"] = "Tire a selfie antes de enviar."
+		s.renderForm(w, base)
+		return
+	}
+	defer file.Close()
+
+	ct := header.Header.Get("Content-Type")
+	ext := extensaoFoto(ct, header.Filename)
+	if ext == "" {
+		base["Erro"] = "Formato de foto não suportado. Use JPG ou PNG."
+		s.renderForm(w, base)
+		return
+	}
+
+	if err := os.MkdirAll(s.cfg.UploadsDir, 0o755); err != nil {
+		http.Error(w, "Erro ao salvar foto", http.StatusInternalServerError)
+		return
+	}
+
+	filename := fmt.Sprintf("%s%s", uuid.NewString(), ext)
+	destPath := filepath.Join(s.cfg.UploadsDir, filename)
+	dst, err := os.Create(destPath)
+	if err != nil {
+		http.Error(w, "Erro ao salvar foto", http.StatusInternalServerError)
+		return
+	}
+	if _, err := io.Copy(dst, file); err != nil {
+		dst.Close()
+		_ = os.Remove(destPath)
+		http.Error(w, "Erro ao salvar foto", http.StatusInternalServerError)
+		return
+	}
+	dst.Close()
+
+	_, err = s.db.Inserir(nome, telefone, cep, medico, filename, deviceID)
+	if err != nil {
+		_ = os.Remove(destPath)
+		if err == db.ErrDuplicado {
+			s.setDeviceCookie(w, deviceID)
+			_ = s.tmpl.ExecuteTemplate(w, "ja_registrado.html", map[string]any{
+				"Mensagem": "Este telefone ou aparelho já possui registro hoje.",
+			})
+			return
+		}
+		http.Error(w, "Erro ao registrar", http.StatusInternalServerError)
+		return
+	}
+
+	s.setDeviceCookie(w, deviceID)
+	_ = s.tmpl.ExecuteTemplate(w, "sucesso.html", map[string]any{
+		"Nome": nome,
+	})
+}
+
+func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request) {
+	data, err := s.db.MonitorHoje()
+	if err != nil {
+		http.Error(w, "erro", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func (s *Server) handleQRImage(w http.ResponseWriter, r *http.Request) {
+	url := s.formURL(r)
+	png, err := qrcode.Encode(url, qrcode.Medium, 512)
+	if err != nil {
+		http.Error(w, "erro qr", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(png)
+}
+
+func (s *Server) handleStaff(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.FormValue("senha") != "" && !s.isStaff(r) {
+		pass := r.FormValue("senha")
+		if pass != s.cfg.StaffPassword {
+			_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", map[string]any{
+				"Erro": "Senha incorreta.",
+			})
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name:     "staff_auth",
+			Value:    "ok",
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   12 * 3600,
+		})
+		http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+		return
+	}
+
+	if !s.isStaff(r) {
+		_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", nil)
+		return
+	}
+
+	s.renderStaff(w, "")
+}
+
+func (s *Server) handleStaffMedicos(w http.ResponseWriter, r *http.Request) {
+	if !s.isStaff(r) {
+		http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+		return
+	}
+	_ = r.ParseForm()
+	acao := r.FormValue("acao")
+	msg := ""
+
+	switch acao {
+	case "adicionar":
+		nome := strings.TrimSpace(r.FormValue("nome"))
+		if nome == "" {
+			msg = "Informe o nome do médico."
+		} else if err := s.db.AdicionarMedico(nome); err != nil {
+			msg = "Não foi possível adicionar (nome duplicado?)."
+		} else {
+			msg = "Médico adicionado."
+		}
+	case "desativar":
+		id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+		_ = s.db.DesativarMedico(id)
+		msg = "Médico desativado."
+	case "ativar":
+		id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+		_ = s.db.AtivarMedico(id)
+		msg = "Médico reativado."
+	}
+	s.renderStaff(w, msg)
+}
+
+func (s *Server) renderStaff(w http.ResponseWriter, msg string) {
+	lista, err := s.db.ListarHoje()
+	if err != nil {
+		http.Error(w, "Erro ao listar", http.StatusInternalServerError)
+		return
+	}
+	medicos, err := s.db.ListarMedicos()
+	if err != nil {
+		http.Error(w, "Erro ao listar médicos", http.StatusInternalServerError)
+		return
+	}
+
+	type item struct {
+		Ordem    int
+		Nome     string
+		Telefone string
+		CEP      string
+		Medico   string
+		FotoURL  string
+		Horario  string
+	}
+	items := make([]item, 0, len(lista))
+	for i, a := range lista {
+		items = append(items, item{
+			Ordem:    i + 1,
+			Nome:     a.Nome,
+			Telefone: formatTelefone(a.Telefone),
+			CEP:      a.CEP,
+			Medico:   a.Medico,
+			FotoURL:  "/uploads/" + a.FotoPath,
+			Horario:  a.CreatedAt.Format("15:04"),
+		})
+	}
+
+	_ = s.tmpl.ExecuteTemplate(w, "staff.html", map[string]any{
+		"Total":   len(items),
+		"Lista":   items,
+		"Medicos": medicos,
+		"Msg":     msg,
+		"Hoje":    time.Now().Format("02/01/2006"),
+	})
+}
+
+func (s *Server) handleStaffLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "staff_auth",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   -1,
+	})
+	http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+}
+
+func (s *Server) isStaff(r *http.Request) bool {
+	c, err := r.Cookie("staff_auth")
+	return err == nil && c.Value == "ok"
+}
+
+func (s *Server) deviceID(r *http.Request) string {
+	c, err := r.Cookie(s.cfg.CookieName)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	return c.Value
+}
+
+func (s *Server) setDeviceCookie(w http.ResponseWriter, id string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cfg.CookieName,
+		Value:    id,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   s.cfg.CookieMaxAge,
+	})
+}
+
+func (s *Server) formURL(r *http.Request) string {
+	ip := localIP()
+	host := r.Host
+	if s.cfg.TLSPort != "" && s.cfg.TLSPort != "0" {
+		if ip != "" {
+			host = ip + ":" + s.cfg.TLSPort
+		} else if host != "" {
+			h, _, err := net.SplitHostPort(host)
+			if err != nil {
+				h = host
+			}
+			if h == "localhost" || h == "127.0.0.1" {
+				host = "localhost:" + s.cfg.TLSPort
+			} else {
+				host = h + ":" + s.cfg.TLSPort
+			}
+		} else {
+			host = "localhost:" + s.cfg.TLSPort
+		}
+		return "https://" + host + "/formulario"
+	}
+
+	if host == "" || strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.") {
+		if ip != "" {
+			host = ip + ":" + s.cfg.Port
+		} else {
+			host = "localhost:" + s.cfg.Port
+		}
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + host + "/formulario"
+}
+
+func localIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var fallback string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		name := strings.ToLower(iface.Name)
+		if strings.Contains(name, "docker") || strings.Contains(name, "veth") {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.IsLoopback() {
+				continue
+			}
+			ip4 := ip.To4()
+			if ip4 == nil || ip4[0] == 169 {
+				continue
+			}
+			if ip4.IsPrivate() {
+				return ip4.String()
+			}
+			if fallback == "" {
+				fallback = ip4.String()
+			}
+		}
+	}
+	return fallback
+}
+
+func onlyDigits(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func extensaoFoto(contentType, filename string) string {
+	ct := strings.ToLower(contentType)
+	switch {
+	case strings.Contains(ct, "jpeg"), strings.Contains(ct, "jpg"):
+		return ".jpg"
+	case strings.Contains(ct, "png"):
+		return ".png"
+	case strings.Contains(ct, "webp"):
+		return ".webp"
+	}
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".jpg", ".jpeg":
+		return ".jpg"
+	case ".png":
+		return ".png"
+	case ".webp":
+		return ".webp"
+	}
+	return ""
+}
+
+func formatTelefone(t string) string {
+	d := onlyDigits(t)
+	switch len(d) {
+	case 11:
+		return fmt.Sprintf("(%s) %s-%s", d[:2], d[2:7], d[7:])
+	case 10:
+		return fmt.Sprintf("(%s) %s-%s", d[:2], d[2:6], d[6:])
+	default:
+		return t
+	}
+}

@@ -1,0 +1,7 @@
+data/
+uploads/
+dist/
+*.db
+*.exe
+agendamento
+.env

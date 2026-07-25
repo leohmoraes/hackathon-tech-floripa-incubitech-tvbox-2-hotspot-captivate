@@ -56,10 +56,17 @@ func main() {
 	fmt.Printf("  Painel: http://127.0.0.1:%s\n", cfg.Port)
 	if lanIP != "" {
 		fmt.Printf("  Painel: http://%s:%s\n", lanIP, cfg.Port)
-		fmt.Printf("  Form:   https://%s:%s/formulario\n", lanIP, cfg.TLSPort)
 		fmt.Printf("  Admin:  http://%s:%s/adm\n", lanIP, cfg.Port)
 	}
+	if cfg.PublicHTTPSURL != "" {
+		fmt.Printf("  Form:   %s/formulario (PUBLIC_HTTPS_URL)\n", cfg.PublicHTTPSURL)
+	} else if lanIP != "" {
+		fmt.Printf("  Form:   https://%s:%s/formulario\n", lanIP, cfg.TLSPort)
+	}
 	fmt.Println("  (HTTPS no formulário — necessário para a câmera)")
+	if cfg.ForceHTTPSForm {
+		fmt.Println("  /formulario em HTTP redireciona para HTTPS")
+	}
 	fmt.Println("========================================")
 
 	httpServer := &http.Server{

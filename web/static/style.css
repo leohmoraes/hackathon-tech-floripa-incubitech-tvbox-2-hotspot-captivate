@@ -288,6 +288,10 @@ select:focus {
   opacity: .45;
   cursor: not-allowed;
 }
+.btn-foto-nativa {
+  display: block;
+  text-align: center;
+}
 .btn-cam.secondary {
   background: transparent;
   color: var(--text);

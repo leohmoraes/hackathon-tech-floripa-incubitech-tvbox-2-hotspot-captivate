@@ -47,15 +47,16 @@
       <div class="camera-block">
         <span class="camera-title">Selfie</span>
         <p id="camera-status" class="camera-status">Abrindo câmera…</p>
-        <div class="camera-frame">
+        <div class="camera-frame" id="camera-frame">
           <video id="camera" autoplay playsinline muted></video>
           <img id="preview" class="hidden" alt="Selfie capturada">
           <canvas id="snap" class="hidden" aria-hidden="true"></canvas>
         </div>
-        <div class="camera-actions">
+        <div class="camera-actions" id="camera-actions">
           <button type="button" id="btn-capturar" class="btn-cam" disabled>Tirar selfie</button>
           <button type="button" id="btn-refazer" class="btn-cam secondary hidden">Tirar de novo</button>
         </div>
+        <label for="foto" id="btn-foto-nativa" class="btn-cam btn-foto-nativa hidden">Tirar foto com a câmera</label>
         <input type="file" name="foto" id="foto" accept="image/jpeg" class="sr-only" tabindex="-1">
       </div>
 

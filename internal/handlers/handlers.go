@@ -74,6 +74,11 @@ func (s *Server) handleQRPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFormulario(w http.ResponseWriter, r *http.Request) {
+	if destino := s.redirectHTTPS(r); destino != "" {
+		http.Redirect(w, r, destino, http.StatusFound)
+		return
+	}
+
 	deviceID := s.deviceID(r)
 	if deviceID != "" {
 		exists, err := s.db.ExistePorDeviceHoje(deviceID)
@@ -438,7 +443,25 @@ func (s *Server) setDeviceCookie(w http.ResponseWriter, id string) {
 	})
 }
 
+// redirectHTTPS devolve o destino seguro quando o formulário foi aberto sem TLS
+// (link antigo, portal cativo na :80 ou acesso direto à :8080). Devolve string
+// vazia quando a requisição já é segura ou quando não há destino https válido.
+func (s *Server) redirectHTTPS(r *http.Request) string {
+	if !s.cfg.ForceHTTPSForm || r.TLS != nil {
+		return ""
+	}
+	destino := s.formURL(r)
+	if !strings.HasPrefix(destino, "https://") {
+		return ""
+	}
+	return destino
+}
+
 func (s *Server) formURL(r *http.Request) string {
+	if s.cfg.PublicHTTPSURL != "" {
+		return s.cfg.PublicHTTPSURL + "/formulario"
+	}
+
 	ip := localIP()
 	host := r.Host
 	if s.cfg.TLSPort != "" && s.cfg.TLSPort != "0" {

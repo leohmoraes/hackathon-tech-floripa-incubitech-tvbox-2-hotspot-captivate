@@ -14,6 +14,11 @@ RestartSec=3
 Environment=PORT=8080
 Environment=TLS_PORT=8443
 Environment=APP_DIR=/opt/agendamento
+# No hotspot, fixe o endereço do formulário: sem isso o app usa o IP da primeira
+# interface (costuma ser a Ethernet de administração, inalcançável pelo celular).
+# Com o NAT 443->8443 ativo no AP, a URL pode ir sem porta.
+#Environment=PUBLIC_HTTPS_URL=https://192.168.4.1
+#Environment=FORCE_HTTPS_FORM=false
 # Limites razoáveis para TV Box
 LimitNOFILE=4096
 MemoryMax=256M

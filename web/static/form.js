@@ -5,11 +5,15 @@
   const statusEl = document.getElementById("camera-status");
   const btnCapturar = document.getElementById("btn-capturar");
   const btnRefazer = document.getElementById("btn-refazer");
+  const btnFotoNativa = document.getElementById("btn-foto-nativa");
+  const frame = document.getElementById("camera-frame");
+  const acoes = document.getElementById("camera-actions");
   const fotoInput = document.getElementById("foto");
   const form = document.getElementById("form-registro");
 
   let stream = null;
   let temSelfie = false;
+  let modoFallback = false;
 
   function maskTel() {
     const tel = document.querySelector('input[name="telefone"]');
@@ -53,9 +57,26 @@
     stream = null;
   }
 
+  // Sem contexto seguro (HTTP) o getUserMedia não existe. O input de arquivo com
+  // capture abre o app de câmera do próprio celular e funciona em qualquer caso.
+  function ativarFallback(msg) {
+    modoFallback = true;
+    stopCamera();
+    if (video) video.classList.add("hidden");
+    if (acoes) acoes.classList.add("hidden");
+    if (frame && !temSelfie) frame.classList.add("hidden");
+    if (fotoInput) {
+      fotoInput.accept = "image/*";
+      fotoInput.setAttribute("capture", "user");
+      fotoInput.removeAttribute("tabindex");
+    }
+    if (btnFotoNativa) btnFotoNativa.classList.remove("hidden");
+    setStatus(msg);
+  }
+
   async function startCamera() {
     if (!video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setStatus("Este navegador não permite câmera. Use Chrome ou Safari atualizado.", true);
+      ativarFallback("Toque no botão abaixo para tirar a foto com a câmera do celular.");
       return;
     }
 
@@ -78,16 +99,14 @@
       temSelfie = false;
       setStatus("Enquadre o rosto e toque em Tirar selfie.");
     } catch (err) {
-      var msg = "Não foi possível abrir a câmera.";
+      var msg = "Não foi possível abrir a câmera aqui.";
       if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
-        msg = "Permissão da câmera negada. Autorize no navegador e recarregue.";
+        msg = "Permissão da câmera negada no navegador.";
       } else if (err && err.name === "NotFoundError") {
         msg = "Nenhuma câmera encontrada neste aparelho.";
-      } else if (location.protocol === "http:" && location.hostname !== "localhost") {
-        msg = "A câmera exige conexão segura em alguns celulares. Tente novamente ou use outro navegador.";
       }
-      setStatus(msg, true);
       btnCapturar.disabled = true;
+      ativarFallback(msg + " Toque no botão abaixo para usar a câmera do celular.");
     }
   }
 
@@ -148,8 +167,23 @@
     await startCamera();
   }
 
+  function fotoEscolhida() {
+    if (!modoFallback) return;
+    var file = fotoInput.files && fotoInput.files[0];
+    if (!file) return;
+    if (preview.src) URL.revokeObjectURL(preview.src);
+    delete fotoInput._selfieBlob;
+    preview.src = URL.createObjectURL(file);
+    preview.classList.remove("hidden");
+    if (frame) frame.classList.remove("hidden");
+    temSelfie = true;
+    if (btnFotoNativa) btnFotoNativa.textContent = "Tirar de novo";
+    setStatus("Foto ok. Pode finalizar o registro.");
+  }
+
   if (btnCapturar) btnCapturar.addEventListener("click", capturar);
   if (btnRefazer) btnRefazer.addEventListener("click", refazer);
+  if (fotoInput) fotoInput.addEventListener("change", fotoEscolhida);
 
   if (form) {
     form.addEventListener("submit", function (e) {

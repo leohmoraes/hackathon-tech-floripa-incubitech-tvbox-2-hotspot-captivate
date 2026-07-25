@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acesso funcionárias</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page-form">
+  <main class="form-wrap">
+    <h1>Área das funcionárias</h1>
+    <p class="sub">Informe a senha para ver a lista do dia.</p>
+    {{if .Erro}}
+    <div class="alert">{{.Erro}}</div>
+    {{end}}
+    <form method="post" action="/funcionarias" class="form">
+      <label>
+        Senha
+        <input type="password" name="senha" required autofocus autocomplete="current-password">
+      </label>
+      <button type="submit" class="btn">Entrar</button>
+    </form>
+  </main>
+</body>
+</html>

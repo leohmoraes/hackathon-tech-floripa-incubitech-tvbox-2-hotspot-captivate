@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lista do dia — Funcionárias</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <meta http-equiv="refresh" content="60">
+</head>
+<body class="page-staff">
+  <header class="staff-header">
+    <div>
+      <h1>Lista do dia</h1>
+      <p>{{.Hoje}} · {{.Total}} registro{{if ne .Total 1}}s{{end}}</p>
+    </div>
+    <a class="btn-outline" href="/funcionarias/sair">Sair</a>
+  </header>
+
+  {{if .Msg}}
+  <div class="alert ok">{{.Msg}}</div>
+  {{end}}
+
+  <section class="medicos-panel">
+    <h2>Médicos</h2>
+    <p class="sub-inline">Cadastre os nomes que aparecem no formulário do paciente.</p>
+    <form class="medico-add" method="post" action="/funcionarias/medicos">
+      <input type="hidden" name="acao" value="adicionar">
+      <input type="text" name="nome" required placeholder="Nome do médico" autocomplete="off">
+      <button type="submit" class="btn">Adicionar</button>
+    </form>
+    <ul class="medico-list">
+      {{range .Medicos}}
+      <li class="{{if not .Ativo}}inativo{{end}}">
+        <span>{{.Nome}}{{if not .Ativo}} (inativo){{end}}</span>
+        {{if .Ativo}}
+        <form method="post" action="/funcionarias/medicos">
+          <input type="hidden" name="acao" value="desativar">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button type="submit" class="btn-mini">Desativar</button>
+        </form>
+        {{else}}
+        <form method="post" action="/funcionarias/medicos">
+          <input type="hidden" name="acao" value="ativar">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button type="submit" class="btn-mini">Reativar</button>
+        </form>
+        {{end}}
+      </li>
+      {{else}}
+      <li class="empty-inline">Nenhum médico cadastrado ainda.</li>
+      {{end}}
+    </ul>
+  </section>
+
+  <h2 class="staff-section-title">Agendamentos de hoje</h2>
+  {{if eq .Total 0}}
+  <p class="empty">Nenhum registro ainda hoje.</p>
+  {{else}}
+  <div class="staff-grid">
+    {{range .Lista}}
+    <article class="person">
+      <div class="person-photo">
+        <img src="{{.FotoURL}}" alt="Foto de {{.Nome}}" loading="lazy">
+        <span class="ordem">#{{.Ordem}}</span>
+      </div>
+      <div class="person-info">
+        <h2>{{.Nome}}</h2>
+        <p><span>Médico</span> {{.Medico}}</p>
+        <p><span>Telefone</span> {{.Telefone}}</p>
+        <p><span>CEP</span> {{.CEP}}</p>
+        <p><span>Horário</span> {{.Horario}}</p>
+      </div>
+    </article>
+    {{end}}
+  </div>
+  {{end}}
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agendamento</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page-home">
+  <main class="home home-entrada">
+    <header class="home-header">
+      <p class="brand">Agendamento — {{.Hoje}}</p>
+    </header>
+
+    <section class="entrada-acoes">
+      <a class="btn-formulario" href="{{.FormURL}}">Abrir formulário</a>
+      <a class="btn-outline link-qr" href="/qrcode">Ver QR Code</a>
+    </section>
+
+    <section class="monitor monitor-full" aria-live="polite">
+      <div class="monitor-total">
+        <span class="monitor-label">Registros de hoje</span>
+        <span id="total" class="monitor-number">0</span>
+      </div>
+      <ul id="lista" class="monitor-list"></ul>
+    </section>
+  </main>
+  <script src="/static/monitor.js"></script>
+</body>
+</html>

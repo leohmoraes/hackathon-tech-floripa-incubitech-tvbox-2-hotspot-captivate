@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agendamento — QR Code</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page-qr">
+  <main class="qr-page">
+    <h1 class="brand">Agendamento</h1>
+
+    <img class="qr" src="/qrcode.png" alt="QR Code para o formulário" width="420" height="420">
+
+    <section class="qr-instrucoes">
+      <h2>Instruções</h2>
+      <ol>
+        <li>Aponte a câmera do celular para o QR Code.</li>
+        <li>Aceite o aviso de certificado (necessário para a câmera).</li>
+        <li>Autorize o uso da câmera e tire a selfie.</li>
+        <li>Preencha os dados, escolha o médico e finalize.</li>
+        <li>Só é permitido um registro por aparelho no dia.</li>
+      </ol>
+      <p class="qr-url">{{.FormURL}}</p>
+    </section>
+
+    <a class="btn-outline" href="/">Voltar ao painel</a>
+  </main>
+</body>
+</html>

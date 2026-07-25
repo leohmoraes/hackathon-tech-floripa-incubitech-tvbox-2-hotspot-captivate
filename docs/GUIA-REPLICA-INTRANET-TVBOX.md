@@ -321,6 +321,17 @@ HOP_BY_HOP = {
     "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length",
 }
 
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Não seguir redirects: o cliente precisa receber Location e Set-Cookie."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(NoRedirect)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -346,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             + LANDING.encode()
             + b"\"></head><body><a href=\""
             + LANDING.encode()
-            + b"\">Abrir sistema</a></body></html>"
+            + b"\">Abrir Agendamento</a></body></html>"
         )
         self.send_response(302)
         self.send_header("Location", LANDING)
@@ -355,6 +366,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_upstream(self, code, headers, payload):
+        self.send_response(code)
+        for k, v in headers.items():
+            if k.lower() in HOP_BY_HOP:
+                continue
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
     def _proxy(self):
         url = UPSTREAM + self.path
@@ -365,23 +387,13 @@ class Handler(BaseHTTPRequestHandler):
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
         req = urllib.request.Request(url, data=data, headers=headers, method=self.command)
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            # Não usar urlopen direto: ele segue 302/303 e perde Set-Cookie do login.
+            with _OPENER.open(req, timeout=30) as resp:
                 payload = resp.read()
-                self.send_response(resp.status)
-                for k, v in resp.headers.items():
-                    if k.lower() in HOP_BY_HOP:
-                        continue
-                    self.send_header(k, v)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                self._send_upstream(resp.status, resp.headers, payload)
         except urllib.error.HTTPError as e:
             payload = e.read()
-            self.send_response(e.code)
-            self.send_header("Content-Type", e.headers.get("Content-Type", "text/plain"))
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_upstream(e.code, e.headers, payload)
         except Exception as e:
             msg = ("Upstream error: %s" % e).encode()
             self.send_response(502)
@@ -409,6 +421,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         return self._proxy()
+
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", 80), Handler)
@@ -637,6 +650,7 @@ No celular:
 | QR aponta IP errado | App detecta `end0`; definir `PUBLIC_HTTPS_URL=https://192.168.4.1` na unit |
 | Câmera bloqueada | HTTPS + aceitar cert; SAN com `192.168.4.1`. O formulário cai no botão da câmera nativa quando o `getUserMedia` falha |
 | Portal cativo trava em tela branca | `LANDING` apontando para HTTPS autoassinado; volte o `LANDING` para `http://192.168.4.1:8080/` |
+| Login `/adm` pelo `:80` não entra (senha correta) | Proxy do captive seguindo redirect e perdendo `Set-Cookie`; use o `NoRedirect` no `captive-portal.py` (ou acesse `http://192.168.4.1:8080/adm`) |
 | Kernel upgrade quebrou Wi‑Fi | Reinstalar headers casados + `./install-driver.sh NoPrompt` |
 
 ---

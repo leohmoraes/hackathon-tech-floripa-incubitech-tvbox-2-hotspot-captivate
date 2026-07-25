@@ -91,6 +91,13 @@ func (d *DB) migrate() error {
 			ativo INTEGER NOT NULL DEFAULT 1,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
+
+		CREATE TABLE IF NOT EXISTS auth (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			password_hash TEXT NOT NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
 	`)
 	if err != nil {
 		return err
@@ -98,6 +105,39 @@ func (d *DB) migrate() error {
 	// bancos antigos sem coluna medico
 	_, _ = d.conn.Exec(`ALTER TABLE agendamentos ADD COLUMN medico TEXT NOT NULL DEFAULT ''`)
 	return nil
+}
+
+// TemSenhaAdm indica se a senha administrativa já foi cadastrada.
+func (d *DB) TemSenhaAdm() (bool, error) {
+	var n int
+	err := d.conn.QueryRow(`SELECT COUNT(*) FROM auth WHERE id = 1`).Scan(&n)
+	return n > 0, err
+}
+
+// SalvarSenhaAdm grava o hash bcrypt da senha (única linha id=1).
+func (d *DB) SalvarSenhaAdm(passwordHash string) error {
+	passwordHash = strings.TrimSpace(passwordHash)
+	if passwordHash == "" {
+		return fmt.Errorf("hash vazio")
+	}
+	_, err := d.conn.Exec(`
+		INSERT INTO auth (id, password_hash, created_at, updated_at)
+		VALUES (1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		ON CONFLICT(id) DO UPDATE SET
+			password_hash = excluded.password_hash,
+			updated_at = CURRENT_TIMESTAMP
+	`, passwordHash)
+	return err
+}
+
+// HashSenhaAdm retorna o hash armazenado, ou string vazia se ainda não houver senha.
+func (d *DB) HashSenhaAdm() (string, error) {
+	var hash string
+	err := d.conn.QueryRow(`SELECT password_hash FROM auth WHERE id = 1`).Scan(&hash)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return hash, err
 }
 
 func hojeLocal() string {

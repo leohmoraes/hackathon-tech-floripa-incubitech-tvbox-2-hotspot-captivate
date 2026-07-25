@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skip2/go-qrcode"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Server struct {
@@ -48,9 +49,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/formulario", s.handleFormulario)
 	s.mux.HandleFunc("/registrar", s.handleRegistrar)
 	s.mux.HandleFunc("/api/monitor", s.handleMonitor)
-	s.mux.HandleFunc("/funcionarias", s.handleStaff)
-	s.mux.HandleFunc("/funcionarias/medicos", s.handleStaffMedicos)
-	s.mux.HandleFunc("/funcionarias/sair", s.handleStaffLogout)
+	s.mux.HandleFunc("/adm", s.handleAdm)
+	s.mux.HandleFunc("/adm/medicos", s.handleAdmMedicos)
+	s.mux.HandleFunc("/adm/sair", s.handleAdmLogout)
 	s.mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(s.cfg.UploadsDir))))
 	s.mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(s.cfg.StaticDir))))
 }
@@ -242,42 +243,84 @@ func (s *Server) handleQRImage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(png)
 }
 
-func (s *Server) handleStaff(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodPost && r.FormValue("senha") != "" && !s.isStaff(r) {
+func (s *Server) handleAdm(w http.ResponseWriter, r *http.Request) {
+	temSenha, err := s.db.TemSenhaAdm()
+	if err != nil {
+		http.Error(w, "Erro interno", http.StatusInternalServerError)
+		return
+	}
+
+	// Primeiro acesso: cadastra a senha hasheada na tabela auth.
+	if !temSenha {
+		if r.Method == http.MethodPost {
+			senha := r.FormValue("senha")
+			confirma := r.FormValue("confirma")
+			if len(senha) < 6 {
+				_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", map[string]any{
+					"Setup": true,
+					"Erro":  "A senha deve ter pelo menos 6 caracteres.",
+				})
+				return
+			}
+			if senha != confirma {
+				_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", map[string]any{
+					"Setup": true,
+					"Erro":  "As senhas não coincidem.",
+				})
+				return
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(senha), bcrypt.DefaultCost)
+			if err != nil {
+				http.Error(w, "Erro ao proteger senha", http.StatusInternalServerError)
+				return
+			}
+			if err := s.db.SalvarSenhaAdm(string(hash)); err != nil {
+				http.Error(w, "Erro ao salvar senha", http.StatusInternalServerError)
+				return
+			}
+			s.setAdmCookie(w)
+			http.Redirect(w, r, "/adm", http.StatusSeeOther)
+			return
+		}
+		_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", map[string]any{
+			"Setup": true,
+		})
+		return
+	}
+
+	if r.Method == http.MethodPost && r.FormValue("senha") != "" && !s.isAdm(r) {
 		pass := r.FormValue("senha")
-		if pass != s.cfg.StaffPassword {
+		hash, err := s.db.HashSenhaAdm()
+		if err != nil || hash == "" {
+			http.Error(w, "Erro interno", http.StatusInternalServerError)
+			return
+		}
+		if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(pass)); err != nil {
 			_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", map[string]any{
 				"Erro": "Senha incorreta.",
 			})
 			return
 		}
-		http.SetCookie(w, &http.Cookie{
-			Name:     "staff_auth",
-			Value:    "ok",
-			Path:     "/",
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   12 * 3600,
-		})
-		http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+		s.setAdmCookie(w)
+		http.Redirect(w, r, "/adm", http.StatusSeeOther)
 		return
 	}
 
-	if !s.isStaff(r) {
+	if !s.isAdm(r) {
 		_ = s.tmpl.ExecuteTemplate(w, "staff_login.html", nil)
 		return
 	}
 
-	s.renderStaff(w, "")
+	s.renderAdm(w, "")
 }
 
-func (s *Server) handleStaffMedicos(w http.ResponseWriter, r *http.Request) {
-	if !s.isStaff(r) {
-		http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+func (s *Server) handleAdmMedicos(w http.ResponseWriter, r *http.Request) {
+	if !s.isAdm(r) {
+		http.Redirect(w, r, "/adm", http.StatusSeeOther)
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+		http.Redirect(w, r, "/adm", http.StatusSeeOther)
 		return
 	}
 	_ = r.ParseForm()
@@ -303,10 +346,10 @@ func (s *Server) handleStaffMedicos(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.AtivarMedico(id)
 		msg = "Médico reativado."
 	}
-	s.renderStaff(w, msg)
+	s.renderAdm(w, msg)
 }
 
-func (s *Server) renderStaff(w http.ResponseWriter, msg string) {
+func (s *Server) renderAdm(w http.ResponseWriter, msg string) {
 	lista, err := s.db.ListarHoje()
 	if err != nil {
 		http.Error(w, "Erro ao listar", http.StatusInternalServerError)
@@ -349,20 +392,31 @@ func (s *Server) renderStaff(w http.ResponseWriter, msg string) {
 	})
 }
 
-func (s *Server) handleStaffLogout(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdmLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     "staff_auth",
+		Name:     "adm_auth",
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		MaxAge:   -1,
 	})
-	http.Redirect(w, r, "/funcionarias", http.StatusSeeOther)
+	http.Redirect(w, r, "/adm", http.StatusSeeOther)
 }
 
-func (s *Server) isStaff(r *http.Request) bool {
-	c, err := r.Cookie("staff_auth")
+func (s *Server) isAdm(r *http.Request) bool {
+	c, err := r.Cookie("adm_auth")
 	return err == nil && c.Value == "ok"
+}
+
+func (s *Server) setAdmCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "adm_auth",
+		Value:    "ok",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   12 * 3600,
+	})
 }
 
 func (s *Server) deviceID(r *http.Request) string {

@@ -57,7 +57,7 @@ func main() {
 	if lanIP != "" {
 		fmt.Printf("  Painel: http://%s:%s\n", lanIP, cfg.Port)
 		fmt.Printf("  Form:   https://%s:%s/formulario\n", lanIP, cfg.TLSPort)
-		fmt.Printf("  Staff:  http://%s:%s/funcionarias\n", lanIP, cfg.Port)
+		fmt.Printf("  Admin:  http://%s:%s/adm\n", lanIP, cfg.Port)
 	}
 	fmt.Println("  (HTTPS no formulário — necessário para a câmera)")
 	fmt.Println("========================================")

@@ -13,7 +13,6 @@ Restart=always
 RestartSec=3
 Environment=PORT=8080
 Environment=TLS_PORT=8443
-Environment=STAFF_PASSWORD=posto123
 Environment=APP_DIR=/opt/agendamento
 # Limites razoáveis para TV Box
 LimitNOFILE=4096

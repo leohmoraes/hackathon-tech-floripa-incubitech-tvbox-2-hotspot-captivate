@@ -6,17 +6,16 @@ import (
 )
 
 type Config struct {
-	Port          string
-	TLSPort       string
-	StaffPassword string
-	DBPath        string
-	UploadsDir    string
-	TemplatesDir  string
-	StaticDir     string
-	CertsDir      string
-	BaseDir       string
-	CookieName    string
-	CookieMaxAge  int
+	Port         string
+	TLSPort      string
+	DBPath       string
+	UploadsDir   string
+	TemplatesDir string
+	StaticDir    string
+	CertsDir     string
+	BaseDir      string
+	CookieName   string
+	CookieMaxAge int
 }
 
 func Load() Config {
@@ -26,17 +25,16 @@ func Load() Config {
 	uploads := getEnv("UPLOADS_DIR", "uploads")
 
 	return Config{
-		Port:          getEnv("PORT", "8080"),
-		TLSPort:       getEnv("TLS_PORT", "8443"),
-		StaffPassword: getEnv("STAFF_PASSWORD", "posto123"),
-		DBPath:        absFrom(base, dbPath),
-		UploadsDir:    absFrom(base, uploads),
-		TemplatesDir:  filepath.Join(base, "web", "templates"),
-		StaticDir:     filepath.Join(base, "web", "static"),
-		CertsDir:      absFrom(base, getEnv("CERTS_DIR", "data/certs")),
-		BaseDir:       base,
-		CookieName:    "agendamento_token",
-		CookieMaxAge:  86400 * 7,
+		Port:         getEnv("PORT", "8080"),
+		TLSPort:      getEnv("TLS_PORT", "8443"),
+		DBPath:       absFrom(base, dbPath),
+		UploadsDir:   absFrom(base, uploads),
+		TemplatesDir: filepath.Join(base, "web", "templates"),
+		StaticDir:    filepath.Join(base, "web", "static"),
+		CertsDir:     absFrom(base, getEnv("CERTS_DIR", "data/certs")),
+		BaseDir:      base,
+		CookieName:   "agendamento_token",
+		CookieMaxAge: 86400 * 7,
 	}
 }
 

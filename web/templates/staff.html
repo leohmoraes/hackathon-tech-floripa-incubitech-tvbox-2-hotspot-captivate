@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lista do dia — Funcionárias</title>
+  <title>Lista do dia — Admin</title>
   <link rel="stylesheet" href="/static/style.css">
   <meta http-equiv="refresh" content="60">
 </head>
@@ -13,7 +13,7 @@
       <h1>Lista do dia</h1>
       <p>{{.Hoje}} · {{.Total}} registro{{if ne .Total 1}}s{{end}}</p>
     </div>
-    <a class="btn-outline" href="/funcionarias/sair">Sair</a>
+    <a class="btn-outline" href="/adm/sair">Sair</a>
   </header>
 
   {{if .Msg}}
@@ -23,7 +23,7 @@
   <section class="medicos-panel">
     <h2>Médicos</h2>
     <p class="sub-inline">Cadastre os nomes que aparecem no formulário do paciente.</p>
-    <form class="medico-add" method="post" action="/funcionarias/medicos">
+    <form class="medico-add" method="post" action="/adm/medicos">
       <input type="hidden" name="acao" value="adicionar">
       <input type="text" name="nome" required placeholder="Nome do médico" autocomplete="off">
       <button type="submit" class="btn">Adicionar</button>
@@ -33,13 +33,13 @@
       <li class="{{if not .Ativo}}inativo{{end}}">
         <span>{{.Nome}}{{if not .Ativo}} (inativo){{end}}</span>
         {{if .Ativo}}
-        <form method="post" action="/funcionarias/medicos">
+        <form method="post" action="/adm/medicos">
           <input type="hidden" name="acao" value="desativar">
           <input type="hidden" name="id" value="{{.ID}}">
           <button type="submit" class="btn-mini">Desativar</button>
         </form>
         {{else}}
-        <form method="post" action="/funcionarias/medicos">
+        <form method="post" action="/adm/medicos">
           <input type="hidden" name="acao" value="ativar">
           <input type="hidden" name="id" value="{{.ID}}">
           <button type="submit" class="btn-mini">Reativar</button>

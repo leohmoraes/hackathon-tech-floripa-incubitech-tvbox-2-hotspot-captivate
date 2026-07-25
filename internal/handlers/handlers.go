@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"agendamento/internal/clock"
 	"agendamento/internal/config"
 	"agendamento/internal/db"
 
@@ -49,6 +51,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/formulario", s.handleFormulario)
 	s.mux.HandleFunc("/registrar", s.handleRegistrar)
 	s.mux.HandleFunc("/api/monitor", s.handleMonitor)
+	s.mux.HandleFunc("/api/hora", s.handleHora)
 	s.mux.HandleFunc("/adm", s.handleAdm)
 	s.mux.HandleFunc("/adm/medicos", s.handleAdmMedicos)
 	s.mux.HandleFunc("/adm/sair", s.handleAdmLogout)
@@ -234,6 +237,72 @@ func (s *Server) handleMonitor(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(data)
+}
+
+// syncToleranceForward é o quanto o relógio pode estar atrasado em relação ao
+// celular antes de aceitarmos o ajuste. Evita reescrever o relógio a cada
+// requisição por diferenças pequenas de fuso/latência.
+const syncToleranceForward = 90 * time.Second
+
+// handleHora recebe a hora do celular e corrige o relógio do sistema quando ele
+// está claramente atrasado (TV Box sem RTC, sem internet). Correção é
+// forward-only e restrita a uma janela plausível de datas: um cliente não
+// consegue atrasar o relógio nem cravar uma data absurda.
+func (s *Server) handleHora(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]any{"applied": false, "erro": "use POST"})
+		return
+	}
+
+	var body struct {
+		EpochMs int64 `json:"epochMs"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || body.EpochMs <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"applied": false, "erro": "epochMs inválido"})
+		return
+	}
+
+	proposto := time.UnixMilli(body.EpochMs)
+	agora := time.Now()
+
+	resp := map[string]any{
+		"applied":     false,
+		"serverEpoch": agora.UnixMilli(),
+	}
+
+	if !clock.Plausivel(proposto) {
+		resp["erro"] = "fora da janela plausível"
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+
+	// Só ajusta se o relógio local está implausível (ex.: pós-boot, ano 1970)
+	// ou atrasado além da tolerância. Nunca recua um relógio já plausível.
+	precisaAjuste := !clock.Plausivel(agora) || proposto.Sub(agora) > syncToleranceForward
+	if !precisaAjuste {
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+
+	if err := clock.Set(proposto); err != nil {
+		log.Printf("hora: falha ao ajustar relógio: %v", err)
+		resp["erro"] = "sem permissão para ajustar"
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+
+	log.Printf("hora: relógio ajustado de %s para %s (fonte: celular)",
+		agora.Format(time.RFC3339), proposto.Format(time.RFC3339))
+	resp["applied"] = true
+	resp["serverEpoch"] = time.Now().UnixMilli()
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleQRImage(w http.ResponseWriter, r *http.Request) {

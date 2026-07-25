@@ -615,6 +615,48 @@ systemctl enable --now intranet-ap-iface hostapd dnsmasq captive-portal intranet
 
 Ordem esperada no boot: `intranet-ap-iface` → `hostapd` → `dnsmasq` → `agendamento` → `captive-portal` / `intranet-nat`.
 
+### Relógio offline (`fake-hwclock`)
+
+O RTC do SoC (`sun6i-rtc`) **não guarda hora** sem bateria: no cold boot volta para 1970. Sem internet no hotspot, o NTP não corrige.
+
+Pacote Debian `fake-hwclock` já restaura a última hora salva no boot e grava no shutdown limpo. Há também `/etc/cron.hourly/fake-hwclock`. Para não perder horas demais em queda brusca de energia, grave a cada 5 minutos:
+
+```ini
+# /etc/systemd/system/fake-hwclock-save.service
+[Unit]
+Description=Save system clock via fake-hwclock
+Documentation=man:fake-hwclock(8)
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/fake-hwclock save
+```
+
+```ini
+# /etc/systemd/system/fake-hwclock-save.timer
+[Unit]
+Description=Save system clock every 5 minutes (TV Box without battery RTC)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=true
+Unit=fake-hwclock-save.service
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl daemon-reload
+systemctl enable --now fake-hwclock-save.timer
+# Conferir: systemctl list-timers fake-hwclock-save.timer
+# Arquivo: /etc/fake-hwclock.data
+```
+
+Limite: após dias desligada, a hora volta para a **última gravação** (pode atrasar). Com o cabo de admin e ICS no PC, o NTP corrige enquanto houver internet.
+
 ---
 
 ## 14. Checklist de validação
@@ -651,6 +693,7 @@ No celular:
 | Câmera bloqueada | HTTPS + aceitar cert; SAN com `192.168.4.1`. O formulário cai no botão da câmera nativa quando o `getUserMedia` falha |
 | Portal cativo trava em tela branca | `LANDING` apontando para HTTPS autoassinado; volte o `LANDING` para `http://192.168.4.1:8080/` |
 | Login `/adm` pelo `:80` não entra (senha correta) | Proxy do captive seguindo redirect e perdendo `Set-Cookie`; use o `NoRedirect` no `captive-portal.py` (ou acesse `http://192.168.4.1:8080/adm`) |
+| Data/hora errada após cold boot | RTC sem bateria; conferir `fake-hwclock` + timer `fake-hwclock-save.timer`; com cabo admin + ICS o NTP sincroniza |
 | Kernel upgrade quebrou Wi‑Fi | Reinstalar headers casados + `./install-driver.sh NoPrompt` |
 
 ---
@@ -669,6 +712,8 @@ No celular:
 | `/etc/systemd/system/captive-portal.service` | Serviço captive |
 | `/usr/local/sbin/intranet-nat.sh` | `443→8443` |
 | `/etc/systemd/system/intranet-nat.service` | NAT no boot |
+| `/etc/systemd/system/fake-hwclock-save.service` | Grava hora atual em `/etc/fake-hwclock.data` |
+| `/etc/systemd/system/fake-hwclock-save.timer` | Dispara a gravação a cada 5 min |
 | `/etc/modprobe.d/blacklist-88XXau.conf` | Evita driver errado |
 | `/etc/modules-load.d/8814au.conf` | Autoload módulo |
 | `/etc/systemd/journald.conf.d/size.conf` | Limite de logs |

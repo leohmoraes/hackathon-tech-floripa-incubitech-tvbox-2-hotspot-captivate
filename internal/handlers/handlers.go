@@ -23,11 +23,15 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// admSessaoDuracao é o tempo de vida da sessão administrativa (cookie adm_auth).
+const admSessaoDuracao = 12 * time.Hour
+
 type Server struct {
-	cfg  config.Config
-	db   *db.DB
-	tmpl *template.Template
-	mux  *http.ServeMux
+	cfg     config.Config
+	db      *db.DB
+	tmpl    *template.Template
+	mux     *http.ServeMux
+	sessoes *sessoes
 }
 
 func New(cfg config.Config, database *db.DB) (*Server, error) {
@@ -35,7 +39,13 @@ func New(cfg config.Config, database *db.DB) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("templates (%s): %w", cfg.TemplatesDir, err)
 	}
-	s := &Server{cfg: cfg, db: database, tmpl: tmpl, mux: http.NewServeMux()}
+	s := &Server{
+		cfg:     cfg,
+		db:      database,
+		tmpl:    tmpl,
+		mux:     http.NewServeMux(),
+		sessoes: novasSessoes(admSessaoDuracao),
+	}
 	s.routes()
 	return s, nil
 }
@@ -55,7 +65,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/adm", s.handleAdm)
 	s.mux.HandleFunc("/adm/medicos", s.handleAdmMedicos)
 	s.mux.HandleFunc("/adm/sair", s.handleAdmLogout)
-	s.mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(s.cfg.UploadsDir))))
+	s.mux.Handle("/uploads/", s.somenteAdm(semListagem(http.StripPrefix("/uploads/", http.FileServer(http.Dir(s.cfg.UploadsDir))))))
 	s.mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(s.cfg.StaticDir))))
 }
 
@@ -352,7 +362,13 @@ func (s *Server) handleAdm(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "Erro ao salvar senha", http.StatusInternalServerError)
 				return
 			}
-			s.setAdmCookie(w)
+			// Senha nova (primeiro acesso ou após DELETE FROM auth): sessões
+			// abertas com a senha anterior deixam de valer.
+			s.sessoes.encerrarTodas()
+			if err := s.setAdmCookie(w); err != nil {
+				http.Error(w, "Erro ao abrir sessão", http.StatusInternalServerError)
+				return
+			}
 			http.Redirect(w, r, "/adm", http.StatusSeeOther)
 			return
 		}
@@ -375,7 +391,10 @@ func (s *Server) handleAdm(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		s.setAdmCookie(w)
+		if err := s.setAdmCookie(w); err != nil {
+			http.Error(w, "Erro ao abrir sessão", http.StatusInternalServerError)
+			return
+		}
 		http.Redirect(w, r, "/adm", http.StatusSeeOther)
 		return
 	}
@@ -467,6 +486,9 @@ func (s *Server) renderAdm(w http.ResponseWriter, msg string) {
 }
 
 func (s *Server) handleAdmLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie("adm_auth"); err == nil {
+		s.sessoes.encerrar(c.Value)
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "adm_auth",
 		Value:    "",
@@ -479,17 +501,45 @@ func (s *Server) handleAdmLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) isAdm(r *http.Request) bool {
 	c, err := r.Cookie("adm_auth")
-	return err == nil && c.Value == "ok"
+	return err == nil && s.sessoes.valida(c.Value)
 }
 
-func (s *Server) setAdmCookie(w http.ResponseWriter) {
+func (s *Server) setAdmCookie(w http.ResponseWriter) error {
+	token, err := s.sessoes.criar()
+	if err != nil {
+		return err
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "adm_auth",
-		Value:    "ok",
+		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   12 * 3600,
+		MaxAge:   int(admSessaoDuracao / time.Second),
+	})
+	return nil
+}
+
+// somenteAdm restringe a rota a quem tem sessão administrativa. As selfies em
+// /uploads/ só aparecem na lista do /adm e não podem ficar abertas na rede.
+func (s *Server) somenteAdm(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.isAdm(r) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// semListagem impede que o FileServer liste o conteúdo de diretórios.
+func semListagem(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

@@ -33,6 +33,7 @@ de link-local.
 | `/adm` | Área administrativa: lista completa do dia e cadastro de médicos |
 | `/adm/medicos` | Adiciona, desativa e reativa médicos |
 | `/adm/sair` | Encerra a sessão administrativa |
+| `/uploads/` | Selfies exibidas na área administrativa (exige sessão, sem listagem do diretório) |
 
 ## Requisitos
 
@@ -89,7 +90,8 @@ Não existe senha padrão. No **primeiro acesso** a `http://IP-DA-TVBOX:8080/adm
 a senha (mínimo de 6 caracteres, com confirmação). Ela é hasheada com **bcrypt** e gravada na tabela `auth`
 do SQLite; nos acessos seguintes a mesma tela passa a pedir apenas o login.
 
-A sessão administrativa dura 12 horas e usa o cookie `adm_auth`.
+A sessão administrativa dura 12 horas e usa o cookie `adm_auth`, que guarda um token aleatório validado
+pelo servidor. As sessões ficam em memória: reiniciar o serviço ou redefinir a senha exige novo login.
 
 Para redefinir a senha, apague o registro e acesse `/adm` novamente:
 
